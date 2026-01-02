@@ -1,5 +1,4 @@
-
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AppView, Meeting } from './types';
 import Dashboard from './components/Dashboard';
 import RecordingRoom from './components/RecordingRoom';
@@ -12,6 +11,7 @@ const App: React.FC = () => {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [currentMeeting, setCurrentMeeting] = useState<Meeting | null>(null);
   const [masterKey, setMasterKey] = useState<string | null>(null);
+  const [isLoaded, setIsLoaded] = useState(false);
   const [targetLanguage, setTargetLanguage] = useState<string>(() => {
     return localStorage.getItem('majlis_target_lang') || 'English';
   });
@@ -20,6 +20,7 @@ const App: React.FC = () => {
     localStorage.setItem('majlis_target_lang', targetLanguage);
   }, [targetLanguage]);
 
+  // Load and decrypt meetings when masterKey is set
   useEffect(() => {
     if (!masterKey) return;
 
@@ -28,21 +29,27 @@ const App: React.FC = () => {
       if (encrypted) {
         try {
           const decrypted = await decryptData(encrypted, masterKey);
-          setMeetings(JSON.parse(decrypted));
+          const parsed = JSON.parse(decrypted);
+          setMeetings(Array.isArray(parsed) ? parsed : []);
+          setIsLoaded(true);
         } catch (e) {
           console.error("Decryption failed", e);
           setMasterKey(null);
           setView(AppView.AUTH);
-          alert("Invalid Access Key. Data remains protected.");
+          alert("Access Denied: The key provided does not match the encrypted vault.");
         }
+      } else {
+        setMeetings([]);
+        setIsLoaded(true);
       }
     };
 
     loadData();
   }, [masterKey]);
 
+  // Encrypt and save meetings whenever they change, but ONLY after initial load
   useEffect(() => {
-    if (!masterKey) return;
+    if (!masterKey || !isLoaded) return;
 
     const saveData = async () => {
       try {
@@ -54,7 +61,7 @@ const App: React.FC = () => {
     };
 
     saveData();
-  }, [meetings, masterKey]);
+  }, [meetings, masterKey, isLoaded]);
 
   const handleUnlock = (key: string) => {
     setMasterKey(key);
@@ -85,11 +92,8 @@ const App: React.FC = () => {
   };
 
   const handleDeleteMeeting = (id: string) => {
-    if (window.confirm("Are you sure you want to delete this meeting? This cannot be undone.")) {
-      setMeetings(prev => {
-        const updated = prev.filter(m => m.id !== id);
-        return updated;
-      });
+    if (window.confirm("Delete this meeting permanently?")) {
+      setMeetings(prev => prev.filter(m => m.id !== id));
       if (currentMeeting?.id === id) {
         setCurrentMeeting(null);
         setView(AppView.DASHBOARD);
@@ -104,6 +108,7 @@ const App: React.FC = () => {
 
   const handleLogout = () => {
     setMasterKey(null);
+    setIsLoaded(false);
     setView(AppView.AUTH);
   };
 
