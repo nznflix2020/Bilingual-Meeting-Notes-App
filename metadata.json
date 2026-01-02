@@ -1,0 +1,7 @@
+{
+  "name": "Bilingual Meetings Note taking",
+  "description": "A professional AI-powered meeting note-taking app that transcribes, translates Arabic to English, and generates meeting minutes and action items in real-time.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
