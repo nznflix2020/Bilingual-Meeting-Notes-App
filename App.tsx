@@ -13,6 +13,11 @@ const App: React.FC = () => {
   const [currentMeeting, setCurrentMeeting] = useState<Meeting | null>(null);
   const [masterKey, setMasterKey] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
+  
+  // Mobile Audio Compatibility State
+  const [activeStream, setActiveStream] = useState<MediaStream | null>(null);
+  const [activeAudioContext, setActiveAudioContext] = useState<AudioContext | null>(null);
+
   const [targetLanguage, setTargetLanguage] = useState<string>(() => {
     return localStorage.getItem('majlis_target_lang') || 'English';
   });
@@ -21,10 +26,8 @@ const App: React.FC = () => {
     localStorage.setItem('majlis_target_lang', targetLanguage);
   }, [targetLanguage]);
 
-  // Load and decrypt meetings when masterKey is set
   useEffect(() => {
     if (!masterKey) return;
-
     const loadData = async () => {
       const encrypted = localStorage.getItem('majlis_vault_v2');
       if (encrypted) {
@@ -34,33 +37,25 @@ const App: React.FC = () => {
           setMeetings(Array.isArray(parsed) ? parsed : []);
           setIsLoaded(true);
         } catch (e) {
-          console.error("Decryption failed", e);
           setMasterKey(null);
           setView(AppView.AUTH);
-          alert("Decryption failed. Please ensure your access key is correct.");
         }
       } else {
         setMeetings([]);
         setIsLoaded(true);
       }
     };
-
     loadData();
   }, [masterKey]);
 
-  // Sync state to LocalStorage (Encrypted)
   useEffect(() => {
     if (!masterKey || !isLoaded) return;
-
     const saveData = async () => {
       try {
         const encrypted = await encryptData(JSON.stringify(meetings), masterKey);
         localStorage.setItem('majlis_vault_v2', encrypted);
-      } catch (e) {
-        console.error("Failed to persist vault:", e);
-      }
+      } catch (e) {}
     };
-
     saveData();
   }, [meetings, masterKey, isLoaded]);
 
@@ -69,7 +64,7 @@ const App: React.FC = () => {
     setView(AppView.DASHBOARD);
   };
 
-  const startNewMeeting = (title?: string) => {
+  const startNewMeeting = (title: string, stream: MediaStream, audioCtx: AudioContext) => {
     const newId = Date.now().toString();
     const newMeeting: Meeting = {
       id: newId,
@@ -79,32 +74,35 @@ const App: React.FC = () => {
       duration: 0,
       targetLanguage: targetLanguage
     };
+    setActiveStream(stream);
+    setActiveAudioContext(audioCtx);
     setCurrentMeeting(newMeeting);
     setView(AppView.RECORDING);
   };
 
   const handleFinishMeeting = (finalMeeting: Meeting) => {
-    setMeetings(prev => {
-      const filtered = prev.filter(m => m.id !== finalMeeting.id);
-      return [finalMeeting, ...filtered];
-    });
+    setMeetings(prev => [finalMeeting, ...prev.filter(m => m.id !== finalMeeting.id)]);
     setCurrentMeeting(finalMeeting);
+    // Cleanup audio resources
+    activeStream?.getTracks().forEach(t => t.stop());
+    activeAudioContext?.close();
+    setActiveStream(null);
+    setActiveAudioContext(null);
     setView(AppView.SUMMARY);
   };
 
-  const handleDeleteMeeting = async (id: string) => {
-    if (window.confirm("Delete this meeting permanently? This action cannot be undone.")) {
-      // 1. Remove from state (which triggers storage save via useEffect)
-      setMeetings(prev => prev.filter(m => m.id !== id));
-      
-      // 2. Clean up IndexedDB
-      try {
-        await deleteAudioBlob(id);
-      } catch (e) {
-        console.error("Audio cleanup failed:", e);
-      }
+  const handleCancelMeeting = () => {
+    activeStream?.getTracks().forEach(t => t.stop());
+    activeAudioContext?.close();
+    setActiveStream(null);
+    setActiveAudioContext(null);
+    setView(AppView.DASHBOARD);
+  };
 
-      // 3. Navigate back if we were viewing it
+  const handleDeleteMeeting = async (id: string) => {
+    if (window.confirm("Delete this meeting permanently?")) {
+      setMeetings(prev => prev.filter(m => m.id !== id));
+      try { await deleteAudioBlob(id); } catch (e) {}
       if (currentMeeting?.id === id) {
         setCurrentMeeting(null);
         setView(AppView.DASHBOARD);
@@ -117,44 +115,35 @@ const App: React.FC = () => {
     setView(AppView.SUMMARY);
   };
 
-  const handleLogout = () => {
-    setMasterKey(null);
-    setIsLoaded(false);
-    setView(AppView.AUTH);
-  };
-
   return (
     <div className="h-[100dvh] w-full bg-slate-50 flex flex-col relative safe-pt safe-pb overflow-hidden">
-      {view === AppView.AUTH && (
-        <AuthGate onUnlock={handleUnlock} />
-      )}
-
+      {view === AppView.AUTH && <AuthGate onUnlock={handleUnlock} />}
       {view === AppView.DASHBOARD && (
         <Dashboard 
           meetings={meetings} 
           onStart={startNewMeeting} 
           onOpenMeeting={openMeeting}
           onDeleteMeeting={handleDeleteMeeting}
-          onLogout={handleLogout}
+          onLogout={() => { setMasterKey(null); setView(AppView.AUTH); }}
           targetLanguage={targetLanguage}
           setTargetLanguage={setTargetLanguage}
         />
       )}
-      
       {view === AppView.RECORDING && currentMeeting && (
         <RecordingRoom 
           meeting={currentMeeting} 
+          preppedStream={activeStream!}
+          preppedAudioContext={activeAudioContext!}
           onFinish={handleFinishMeeting} 
-          onCancel={() => setView(AppView.DASHBOARD)}
-          onLogout={handleLogout}
+          onCancel={handleCancelMeeting}
+          onLogout={() => { setMasterKey(null); setView(AppView.AUTH); }}
         />
       )}
-
       {view === AppView.SUMMARY && currentMeeting && (
         <MeetingSummaryView 
           meeting={currentMeeting} 
           onBack={() => setView(AppView.DASHBOARD)}
-          onLogout={handleLogout}
+          onLogout={() => { setMasterKey(null); setView(AppView.AUTH); }}
           onDelete={() => handleDeleteMeeting(currentMeeting.id)}
         />
       )}
