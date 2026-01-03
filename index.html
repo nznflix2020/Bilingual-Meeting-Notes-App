@@ -7,7 +7,7 @@
     
     <!-- PWA / Mobile Tags -->
     <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#0f172a">
+    <meta name="theme-color" content="#2563eb">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Meeting Notes">
@@ -16,7 +16,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&display=swap" rel="stylesheet">
     <style>
         body { 
             font-family: 'Inter', sans-serif; 
@@ -25,20 +25,12 @@
             padding: 0;
             background-color: #f8fafc;
             overscroll-behavior-y: none;
+            /* Prevents double-tap zoom on mobile */
+            touch-action: manipulation;
         }
-        .recording-pulse {
-            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-        }
-        @keyframes pulse {
-            0%, 100% { opacity: 1; transform: scale(1); }
-            50% { opacity: .5; transform: scale(1.05); }
-        }
-        ::-webkit-scrollbar { width: 4px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
         
-        .safe-pb { padding-bottom: env(safe-area-inset-bottom); }
-        .safe-pt { padding-top: env(safe-area-inset-top); }
+        .safe-pb { padding-bottom: max(1.5rem, env(safe-area-inset-bottom)); }
+        .safe-pt { padding-top: max(1rem, env(safe-area-inset-top)); }
         
         #root {
             height: 100dvh;
@@ -46,6 +38,24 @@
             overflow: hidden;
             display: flex;
             flex-direction: column;
+        }
+
+        /* Improved Scrollbars for Mobile */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 10px;
+        }
+
+        /* Button Active States for Haptic-like Feel */
+        button:active {
+            transform: scale(0.96);
+            transition: transform 0.1s ease-out;
         }
     </style>
 <script type="importmap">
@@ -61,10 +71,8 @@
 </head>
 <body class="bg-slate-50 text-slate-900 overflow-hidden">
     <div id="root"></div>
-    <!-- Explicitly import the main application module -->
     <script type="module" src="index.tsx"></script>
     <script>
-        // Store the install prompt globally
         window.deferredInstallPrompt = null;
         window.addEventListener('beforeinstallprompt', (e) => {
             e.preventDefault();
