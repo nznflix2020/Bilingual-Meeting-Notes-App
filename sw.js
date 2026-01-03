@@ -3,7 +3,6 @@ const ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './_redirects',
   'https://cdn.tailwindcss.com',
   'https://esm.sh/react@^19.2.3',
   'https://esm.sh/react-dom@^19.2.3',
@@ -37,22 +36,20 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Only cache GET requests
   if (event.request.method !== 'GET') return;
 
   event.respondWith(
     caches.match(event.request).then((response) => {
       return response || fetch(event.request).then(fetchResponse => {
-        // Don't cache API calls or external dynamic content
-        if (!event.request.url.includes('googleapis.com') && !event.request.url.includes('esm.sh')) {
+        // Only cache external resources like Tailwind or Fonts if they are actually used
+        if (event.request.url.includes('googleapis.com') || event.request.url.includes('esm.sh') || event.request.url.includes('tailwind')) {
+          return caches.open(CACHE_NAME).then(cache => {
+            cache.put(event.request, fetchResponse.clone());
             return fetchResponse;
+          });
         }
-        return caches.open(CACHE_NAME).then(cache => {
-          cache.put(event.request, fetchResponse.clone());
-          return fetchResponse;
-        });
+        return fetchResponse;
       }).catch(() => {
-        // If fetch fails and not in cache, try index.html (SPA fallback)
         if (event.request.mode === 'navigate') {
           return caches.match('./index.html');
         }
