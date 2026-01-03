@@ -16,8 +16,13 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=JetBrains+Mono:wght@700&display=swap" rel="stylesheet">
     <style>
+        :root {
+            --safe-top: env(safe-area-inset-top);
+            --safe-bottom: env(safe-area-inset-bottom);
+        }
+        
         body { 
             font-family: 'Inter', sans-serif; 
             -webkit-tap-highlight-color: transparent; 
@@ -25,12 +30,12 @@
             padding: 0;
             background-color: #f8fafc;
             overscroll-behavior-y: none;
-            /* Prevents double-tap zoom on mobile */
             touch-action: manipulation;
+            font-size: 18px; /* Base font size increased for mobile */
         }
         
-        .safe-pb { padding-bottom: max(1.5rem, env(safe-area-inset-bottom)); }
-        .safe-pt { padding-top: max(1rem, env(safe-area-inset-top)); }
+        .safe-pb { padding-bottom: max(2rem, var(--safe-bottom)); }
+        .safe-pt { padding-top: max(1.5rem, var(--safe-top)); }
         
         #root {
             height: 100dvh;
@@ -40,22 +45,25 @@
             flex-direction: column;
         }
 
-        /* Improved Scrollbars for Mobile */
         .custom-scrollbar::-webkit-scrollbar {
-            width: 4px;
-        }
-        .custom-scrollbar::-webkit-scrollbar-track {
-            background: transparent;
+            width: 6px;
         }
         .custom-scrollbar::-webkit-scrollbar-thumb {
             background: #cbd5e1;
-            border-radius: 10px;
+            border-radius: 12px;
         }
 
-        /* Button Active States for Haptic-like Feel */
         button:active {
-            transform: scale(0.96);
+            transform: scale(0.92);
             transition: transform 0.1s ease-out;
+        }
+
+        input:focus {
+            font-size: 16px; /* Prevents iOS zoom on focus */
+        }
+        
+        .mono-timer {
+            font-family: 'JetBrains Mono', monospace;
         }
     </style>
 <script type="importmap">
@@ -72,18 +80,5 @@
 <body class="bg-slate-50 text-slate-900 overflow-hidden">
     <div id="root"></div>
     <script type="module" src="index.tsx"></script>
-    <script>
-        window.deferredInstallPrompt = null;
-        window.addEventListener('beforeinstallprompt', (e) => {
-            e.preventDefault();
-            window.deferredInstallPrompt = e;
-        });
-
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW registration failed:', err));
-            });
-        }
-    </script>
 </body>
 </html>

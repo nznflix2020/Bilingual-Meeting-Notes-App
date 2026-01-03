@@ -18,8 +18,8 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
   const [isDarkMode, setIsDarkMode] = useState(true);
   const [transcription, setTranscription] = useState<TranscriptionTurn[]>([]);
   const [timer, setTimer] = useState(0);
-  const [status, setStatus] = useState("Initializing...");
-  const [freqData, setFreqData] = useState<number[]>(new Array(30).fill(0));
+  const [status, setStatus] = useState("AI Linking...");
+  const [freqData, setFreqData] = useState<number[]>(new Array(24).fill(0));
   const [showTranslationPanel, setShowTranslationPanel] = useState(false);
   const [currentSpeaker, setCurrentSpeaker] = useState<string>("Speaker 1");
   
@@ -29,7 +29,7 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
-  const startTimeRef = useRef<number>(Date.now());
+  const startTimeRef = useRef<number>(0);
   const activeSpeakerRef = useRef<string>("Speaker 1");
   const lastTranscriptUpdateRef = useRef<number>(0);
 
@@ -39,6 +39,7 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
   );
 
   useEffect(() => {
+    // Force start session immediately
     startSession();
     return () => stopSession();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -56,19 +57,15 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const getRelativeTimeAt = (ts: number) => {
-    const diff = Math.floor((ts - startTimeRef.current) / 1000);
-    return formatTime(Math.max(0, diff));
-  };
-
   const startSession = async () => {
     try {
-      setStatus("Authenticating...");
+      setStatus("Establishing...");
       
       const audioCtx = preppedAudioContext;
       const stream = preppedStream;
 
-      if (audioCtx.state === 'suspended') {
+      // Final check for state before engine start
+      if (audioCtx.state !== 'running') {
         await audioCtx.resume();
       }
 
@@ -81,9 +78,9 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
       const updateLevel = () => {
-        if (!analyserRef.current) return;
+        if (!analyserRef.current || isPaused) return;
         analyserRef.current.getByteFrequencyData(dataArray);
-        const bins = 30;
+        const bins = 24;
         const newFreqData = [];
         const step = Math.floor(dataArray.length / bins);
         for (let i = 0; i < bins; i++) {
@@ -92,22 +89,22 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
           newFreqData.push(Math.min(100, (sum / step) * 2.5));
         }
         setFreqData(newFreqData);
-        if (!isPaused) requestAnimationFrame(updateLevel);
+        requestAnimationFrame(updateLevel);
       };
 
       const sessionPromise = ai.live.connect({
         model: 'gemini-2.5-flash-native-audio-preview-09-2025',
         callbacks: {
           onopen: () => {
-            setStatus("Live Transcribing");
+            setStatus("LIVE");
             setIsRecording(true);
             startTimeRef.current = Date.now();
             startTimer();
             requestAnimationFrame(updateLevel);
             
             const source = audioCtx.createMediaStreamSource(stream);
-            // Buffer size increased for mobile stability
-            const scriptProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
+            // Increased buffer for mobile Chrome stability
+            const scriptProcessor = audioCtx.createScriptProcessor(8192, 1, 1);
             scriptProcessorRef.current = scriptProcessor;
             
             scriptProcessor.onaudioprocess = (e) => {
@@ -133,27 +130,30 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
             }
           },
           onerror: (e) => {
-            console.error("Live Hub Error:", e);
-            setStatus("Stream Interrupted");
+            console.error("Session Error:", e);
+            setStatus("LINK_FAIL");
           },
-          onclose: () => setStatus("Session Ended")
+          onclose: () => {
+            setStatus("ENDED");
+          }
         },
         config: {
           responseModalities: [Modality.AUDIO],
           inputAudioTranscription: { }, 
           outputAudioTranscription: { },
-          systemInstruction: `You are a high-fidelity translator and transcriber. 
-          1. Detect the speaker's language (English or Arabic/Dialects). 
-          2. Transcribe verbatim. 
-          3. Diarize between different speakers if possible (Label as Speaker 1, 2, etc).
-          4. If the language is not ${meeting.targetLanguage}, provide a professional translation into ${meeting.targetLanguage} using the format: "[Translation | ${meeting.targetLanguage}]: [Text]".
-          5. Update speaker labels if a new voice is detected: "SPEAKER: [Label]".`
+          systemInstruction: `SYSTEM ROLE: High-Precision Bilingual Transcriber.
+          GUIDELINES:
+          1. TRANSCRIBE ALL ENGLISH VERBATIM. Pick up English words regardless of heavy accents (Arabic, Hindi, Urdu accents).
+          2. LIVE TRANSLATION: If the speaker talks in Arabic, Hindi, or Urdu, provide an IMMEDIATE English translation.
+          3. FORMAT: Transcription of non-English speech must be followed by "[English Translation]: [Text]".
+          4. DIARIZATION: Clearly label speaker transitions: "SPEAKER: [Name/Label]".
+          5. FOCUS: Accurate English capturing is the top priority.`
         }
       });
       sessionPromiseRef.current = sessionPromise;
     } catch (err) {
-      console.error("Critical Start Error:", err);
-      setStatus("Hardware Error");
+      console.error("Hardware pipeline failed:", err);
+      setStatus("HARDWARE_ERROR");
     }
   };
 
@@ -169,21 +169,23 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
   const handleNewTranscription = (speaker: 'user' | 'model', text: string) => {
     const now = Date.now();
     const currentLabel = activeSpeakerRef.current;
-    const timeLabel = getRelativeTimeAt(now);
     
     setTranscription(prev => {
       const last = prev[prev.length - 1];
-      if (last && last.speakerLabel === currentLabel && (now - lastTranscriptUpdateRef.current < 3000)) {
+      // Group sentences within a 4s window for cleaner flow
+      if (last && last.speakerLabel === currentLabel && (now - lastTranscriptUpdateRef.current < 4000)) {
         const updated = [...prev];
         updated[updated.length - 1].text += (updated[updated.length - 1].text.endsWith(' ') ? '' : ' ') + text;
         lastTranscriptUpdateRef.current = now;
         return updated;
       }
       lastTranscriptUpdateRef.current = now;
+      const diff = Math.floor((now - startTimeRef.current) / 1000);
+      const timeLabel = formatTime(Math.max(0, diff));
       return [...prev, { speaker, text, timestamp: now, speakerLabel: currentLabel, timeLabel }];
     });
     
-    transcriptionRef.current += ` [${timeLabel}] ${currentLabel}: ${text}\n`;
+    transcriptionRef.current += ` ${currentLabel}: ${text}\n`;
   };
 
   const handleAIEnrichment = (enrichmentText: string) => {
@@ -201,9 +203,9 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
       if (prev.length === 0) return prev;
       const next = [...prev];
       const lastTurn = next[next.length - 1];
-      const translationMatch = enrichmentText.match(/\[Translation\s*\|\s*([^\]]+)\]:\s*(.*)/i);
+      const translationMatch = enrichmentText.match(/\[English Translation\]:\s*(.*)/i);
       if (translationMatch) {
-        lastTurn.translation = (lastTurn.translation || "") + " " + translationMatch[2].trim();
+        lastTurn.translation = (lastTurn.translation || "") + " " + translationMatch[1].trim();
       }
       return next;
     });
@@ -214,12 +216,18 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
     timerRef.current = setInterval(() => setTimer(t => t + 1), 1000);
   };
 
-  const stopTimer = () => clearInterval(timerRef.current);
+  const stopTimer = () => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+  };
 
   const stopSession = () => {
     stopTimer();
     setIsRecording(false);
-    if (scriptProcessorRef.current) scriptProcessorRef.current.disconnect();
+    if (scriptProcessorRef.current) {
+      scriptProcessorRef.current.disconnect();
+      scriptProcessorRef.current = null;
+    }
     if (sessionPromiseRef.current) {
       sessionPromiseRef.current.then(s => { if (s && s.close) s.close(); }).catch(() => {});
       sessionPromiseRef.current = null;
@@ -235,94 +243,96 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
 
   if (!sessionInitialized) {
     return (
-      <div className={`flex flex-col h-full items-center justify-center p-12 text-center ${isDarkMode ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
-        <div className="w-20 h-20 border-8 border-blue-500/10 border-t-blue-500 rounded-full animate-spin mb-8" />
-        <h2 className="text-3xl font-black mb-4 tracking-tighter">Preparing Stream</h2>
-        <p className="text-slate-500 text-lg mb-10">Starting AI engine...</p>
-        <button onClick={onCancel} className="w-full max-w-xs py-5 bg-slate-800 rounded-3xl font-black text-white">Abort</button>
+      <div className={`flex flex-col h-full items-center justify-center p-16 text-center ${isDarkMode ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
+        <div className="w-32 h-32 border-[16px] border-blue-500/10 border-t-blue-500 rounded-full animate-spin mb-14 shadow-2xl" />
+        <h2 className="text-6xl font-black mb-8 tracking-tighter">Starting AI</h2>
+        <p className="text-slate-500 text-3xl font-bold mb-16 leading-relaxed px-6 italic">Connecting audio pipelines...</p>
+        <button onClick={onCancel} className="w-full h-28 bg-slate-800 rounded-[3.5rem] font-black text-white text-4xl active:bg-slate-700">Abort Session</button>
       </div>
     );
   }
 
   return (
-    <div className={`flex flex-col h-full transition-colors duration-500 p-6 relative overflow-hidden ${isDarkMode ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
-      <div className="flex justify-between items-center mb-4 z-10 pt-4">
-        <button onClick={onCancel} className="w-12 h-12 flex items-center justify-center bg-slate-800/50 rounded-2xl text-white">
-          <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15 19l-7-7 7-7" /></svg>
+    <div className={`flex flex-col h-full transition-colors duration-500 px-8 relative overflow-hidden ${isDarkMode ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
+      <div className="flex justify-between items-center py-16 z-10">
+        <button onClick={onCancel} className="w-28 h-28 flex items-center justify-center bg-white/10 rounded-[3rem] text-white active:bg-white/20">
+          <svg className="w-14 h-14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={5} d="M15 19l-7-7 7-7" /></svg>
         </button>
         <div className="flex flex-col items-center">
-          <span className={`text-[11px] font-black uppercase tracking-[0.4em] ${isPaused ? 'text-amber-500' : 'text-emerald-500'}`}>{status}</span>
-          <div className="mt-1 px-4 py-1.5 bg-blue-600 text-white rounded-full text-[10px] font-black uppercase tracking-widest shadow-lg shadow-blue-900/40">{currentSpeaker}</div>
+          <div className="flex items-center gap-4 mb-3">
+            <span className={`w-4 h-4 rounded-full animate-ping ${isPaused ? 'bg-amber-500' : 'bg-emerald-500'}`}></span>
+            <span className={`text-2xl font-black uppercase tracking-[0.6em] ${isPaused ? 'text-amber-500' : 'text-emerald-500'}`}>{status}</span>
+          </div>
+          <div className="px-10 py-3 bg-blue-600 text-white rounded-full text-base font-black uppercase tracking-widest shadow-2xl shadow-blue-500/40">{currentSpeaker}</div>
         </div>
-        <button onClick={() => setIsDarkMode(!isDarkMode)} className="w-12 h-12 flex items-center justify-center bg-slate-800/50 rounded-2xl text-xl">{isDarkMode ? '🌙' : '☀️'}</button>
+        <button onClick={() => setIsDarkMode(!isDarkMode)} className="w-28 h-28 flex items-center justify-center bg-white/10 rounded-[3rem] text-6xl shadow-xl">{isDarkMode ? '🌙' : '☀️'}</button>
       </div>
 
-      <div className="text-center mb-4 z-10">
-        <div className="flex justify-center items-end gap-[3px] h-12 mb-3">
+      <div className="text-center mb-14 z-10">
+        <div className="flex justify-center items-end gap-3 h-24 mb-8">
            {freqData.map((val, i) => (
-             <div key={i} className={`w-1.5 rounded-full transition-all duration-75 ${isDarkMode ? 'bg-blue-400' : 'bg-blue-600'}`} style={{ height: `${Math.max(6, val)}%` }} />
+             <div key={i} className={`w-4 rounded-full transition-all duration-75 ${isDarkMode ? 'bg-blue-400 shadow-[0_0_20px_rgba(96,165,250,0.6)]' : 'bg-blue-600 shadow-xl'}`} style={{ height: `${Math.max(15, val)}%` }} />
            ))}
         </div>
-        <h2 className="text-6xl font-black font-mono tracking-tighter tabular-nums">{formatTime(timer)}</h2>
+        <h2 className="text-[12rem] font-black mono-timer tracking-tight tabular-nums leading-none mb-4">{formatTime(timer)}</h2>
       </div>
 
-      <div ref={scrollContainerRef} className={`flex-1 overflow-y-auto mb-6 rounded-[2.5rem] p-6 border-2 transition-colors custom-scrollbar ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-100 shadow-xl'}`}>
-        <div className="space-y-8">
+      <div ref={scrollContainerRef} className={`flex-1 overflow-y-auto mb-10 rounded-[5rem] p-12 border-4 transition-colors custom-scrollbar ${isDarkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200 shadow-[0_0_80px_rgba(0,0,0,0.15)]'}`}>
+        <div className="space-y-20 pb-40">
           {transcription.map((turn, idx) => (
-            <div key={idx} className="flex flex-col animate-in fade-in duration-500">
-              <div className="flex items-center gap-2 mb-2 px-1">
-                <span className="text-[11px] font-black text-blue-500 uppercase tracking-widest">{turn.speakerLabel}</span>
-                <span className="text-[10px] font-mono text-slate-500 bg-slate-800/50 px-2 py-0.5 rounded">[{turn.timeLabel}]</span>
+            <div key={idx} className="flex flex-col animate-in fade-in slide-in-from-bottom-12 duration-700">
+              <div className="flex items-center gap-5 mb-5 px-4">
+                <span className="text-2xl font-black text-blue-500 uppercase tracking-[0.3em]">{turn.speakerLabel}</span>
+                <span className="text-base font-black text-slate-500 bg-slate-800/60 px-5 py-2 rounded-2xl">[{turn.timeLabel}]</span>
               </div>
-              <div className={`p-5 rounded-[1.8rem] border-2 text-lg leading-relaxed ${isDarkMode ? 'bg-slate-800 border-slate-700/50 text-slate-100' : 'bg-slate-50 border-slate-100 text-slate-900'}`}>
+              <div className={`p-12 rounded-[4rem] border-4 text-4xl leading-relaxed font-bold ${isDarkMode ? 'bg-slate-800 border-slate-700/60 text-slate-100 shadow-inner' : 'bg-slate-50 border-slate-200 text-slate-900 shadow-md'}`}>
                 {turn.text}
                 {turn.translation && (
-                  <div className="mt-4 p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20">
-                    <p className="text-emerald-400 font-bold italic text-base">"{turn.translation}"</p>
+                  <div className="mt-10 p-10 rounded-[3.5rem] bg-emerald-500/10 border-[6px] border-emerald-500/25 shadow-2xl">
+                    <p className="text-emerald-400 font-black italic text-3xl leading-relaxed uppercase text-xs tracking-[0.5em] mb-4 opacity-50">Translation to English</p>
+                    <p className="text-emerald-400 font-black italic text-4xl leading-tight">"{turn.translation}"</p>
                   </div>
                 )}
               </div>
             </div>
           ))}
           {transcription.length === 0 && (
-            <div className="flex flex-col items-center justify-center py-20 text-slate-600">
-              <div className="animate-pulse flex flex-col items-center">
-                <div className="w-1.5 h-1.5 bg-blue-500 rounded-full mb-2"></div>
-                <p className="font-black uppercase text-[10px] tracking-[0.5em]">Listening Now</p>
-              </div>
+            <div className="flex flex-col items-center justify-center py-64 opacity-40">
+              <div className="w-6 h-6 bg-blue-500 rounded-full animate-bounce mb-10 shadow-[0_0_40px_blue]"></div>
+              <p className="font-black uppercase text-3xl tracking-[1em]">Listening...</p>
             </div>
           )}
         </div>
       </div>
 
-      <div className="space-y-4 z-10 flex-shrink-0 safe-pb">
-        <div className="flex gap-4">
-          <button onClick={() => setIsPaused(!isPaused)} className={`flex-1 py-6 rounded-3xl font-black text-lg border-2 transition-all ${isPaused ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-800 text-white border-slate-700'}`}>
+      <div className="space-y-10 z-10 flex-shrink-0 safe-pb">
+        <div className="flex gap-10">
+          <button onClick={() => setIsPaused(!isPaused)} className={`flex-1 h-32 rounded-[3.5rem] font-black text-4xl border-[6px] transition-all ${isPaused ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-800 text-white border-slate-700 active:bg-slate-700'}`}>
             {isPaused ? 'RESUME' : 'PAUSE'}
           </button>
-          <button onClick={() => setShowTranslationPanel(!showTranslationPanel)} className="w-20 rounded-3xl border-2 bg-slate-800 text-white border-slate-700 flex items-center justify-center text-3xl">
+          <button onClick={() => setShowTranslationPanel(!showTranslationPanel)} className="w-32 h-32 rounded-[3.5rem] border-[6px] bg-slate-800 text-white border-slate-700 flex items-center justify-center text-7xl active:bg-slate-700 transition-all">
             🌍
           </button>
         </div>
-        <button onClick={handleFinish} className="w-full py-6 rounded-[2.2rem] font-black text-xl bg-blue-600 text-white shadow-2xl shadow-blue-500/40">FINISH SESSION</button>
+        <button onClick={handleFinish} className="w-full h-36 rounded-[4rem] font-black text-5xl bg-blue-600 text-white shadow-[0_30px_70px_rgba(37,99,235,0.5)] active:scale-[0.98] active:bg-blue-700 transition-all">FINISH RECORDING</button>
       </div>
 
       {showTranslationPanel && (
-        <div className="absolute inset-x-0 bottom-0 h-[75%] bg-slate-950 border-t-4 border-slate-800 rounded-t-[3.5rem] z-50 p-8 flex flex-col animate-in slide-in-from-bottom-full duration-300">
-           <div className="w-16 h-2 bg-slate-800 rounded-full mx-auto mb-8 shadow-inner" onClick={() => setShowTranslationPanel(false)} />
-           <h3 className="text-blue-500 font-black tracking-tighter mb-6 uppercase text-xs tracking-[0.2em] text-center">AI Live Stream ({meeting.targetLanguage})</h3>
-           <div className="flex-1 overflow-y-auto space-y-6 custom-scrollbar pb-10">
+        <div className="absolute inset-x-0 bottom-0 h-[88%] bg-slate-950 border-t-[24px] border-slate-800 rounded-t-[6rem] z-50 p-14 flex flex-col animate-in slide-in-from-bottom-full duration-600 shadow-[0_-30px_150px_rgba(0,0,0,1)]">
+           <div className="w-40 h-5 bg-slate-800 rounded-full mx-auto mb-14 shadow-inner" onClick={() => setShowTranslationPanel(false)} />
+           <h3 className="text-blue-500 font-black tracking-tighter mb-12 uppercase text-2xl tracking-[0.5em] text-center">Translation History</h3>
+           <div className="flex-1 overflow-y-auto space-y-14 custom-scrollbar pb-40">
               {translationsOnly.length === 0 ? (
-                <div className="text-center py-20">
-                  <p className="text-slate-600 text-lg font-bold italic">No translations captured yet...</p>
+                <div className="text-center py-72 opacity-20">
+                  <p className="text-slate-400 text-5xl font-black italic leading-tight">No live translations captured yet.</p>
                 </div>
               ) : translationsOnly.map((t, i) => (
-                <div key={i} className="p-6 bg-slate-900 border-2 border-slate-800 rounded-[2rem] shadow-lg">
-                  <div className="flex justify-between items-center mb-2">
-                    <p className="text-[11px] text-slate-500 font-black uppercase tracking-widest">{t.speakerLabel}</p>
-                    <p className="text-[10px] text-slate-700 font-mono">[{t.timeLabel}]</p>
+                <div key={i} className="p-12 bg-slate-900 border-[6px] border-slate-800 rounded-[4.5rem] shadow-2xl">
+                  <div className="flex justify-between items-center mb-6">
+                    <p className="text-base text-slate-500 font-black uppercase tracking-widest">{t.speakerLabel}</p>
+                    <p className="text-base text-slate-700 font-black px-5 py-2 bg-black rounded-2xl">[{t.timeLabel}]</p>
                   </div>
-                  <p className="text-emerald-400 font-black text-lg leading-relaxed">{t.translation}</p>
+                  <p className="text-emerald-400 font-black text-4xl leading-tight">"{t.translation}"</p>
                 </div>
               ))}
            </div>
