@@ -19,7 +19,7 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
   const [transcription, setTranscription] = useState<TranscriptionTurn[]>([]);
   const [timer, setTimer] = useState(0);
   const [status, setStatus] = useState("AI Linking...");
-  const [freqData, setFreqData] = useState<number[]>(new Array(24).fill(0));
+  const [freqData, setFreqData] = useState<number[]>(new Array(20).fill(0));
   const [showTranslationPanel, setShowTranslationPanel] = useState(false);
   const [currentSpeaker, setCurrentSpeaker] = useState<string>("Speaker 1");
   
@@ -39,7 +39,7 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
   );
 
   useEffect(() => {
-    // Force start session immediately
+    // Start session as soon as we land
     startSession();
     return () => stopSession();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -64,7 +64,7 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
       const audioCtx = preppedAudioContext;
       const stream = preppedStream;
 
-      // Final check for state before engine start
+      // Ensure state is running
       if (audioCtx.state !== 'running') {
         await audioCtx.resume();
       }
@@ -80,13 +80,13 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
       const updateLevel = () => {
         if (!analyserRef.current || isPaused) return;
         analyserRef.current.getByteFrequencyData(dataArray);
-        const bins = 24;
+        const bins = 20;
         const newFreqData = [];
         const step = Math.floor(dataArray.length / bins);
         for (let i = 0; i < bins; i++) {
           let sum = 0;
           for (let j = 0; j < step; j++) sum += dataArray[i * step + j];
-          newFreqData.push(Math.min(100, (sum / step) * 2.5));
+          newFreqData.push(Math.min(100, (sum / step) * 2));
         }
         setFreqData(newFreqData);
         requestAnimationFrame(updateLevel);
@@ -103,8 +103,7 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
             requestAnimationFrame(updateLevel);
             
             const source = audioCtx.createMediaStreamSource(stream);
-            // Increased buffer for mobile Chrome stability
-            const scriptProcessor = audioCtx.createScriptProcessor(8192, 1, 1);
+            const scriptProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
             scriptProcessorRef.current = scriptProcessor;
             
             scriptProcessor.onaudioprocess = (e) => {
@@ -130,30 +129,30 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
             }
           },
           onerror: (e) => {
-            console.error("Session Error:", e);
-            setStatus("LINK_FAIL");
+            console.error("AI Session Error:", e);
+            setStatus("CON_ERROR");
           },
           onclose: () => {
-            setStatus("ENDED");
+            setStatus("CLOSED");
           }
         },
         config: {
           responseModalities: [Modality.AUDIO],
           inputAudioTranscription: { }, 
           outputAudioTranscription: { },
-          systemInstruction: `SYSTEM ROLE: High-Precision Bilingual Transcriber.
+          systemInstruction: `ROLE: Professional Meeting Transcriber.
           GUIDELINES:
-          1. TRANSCRIBE ALL ENGLISH VERBATIM. Pick up English words regardless of heavy accents (Arabic, Hindi, Urdu accents).
-          2. LIVE TRANSLATION: If the speaker talks in Arabic, Hindi, or Urdu, provide an IMMEDIATE English translation.
-          3. FORMAT: Transcription of non-English speech must be followed by "[English Translation]: [Text]".
-          4. DIARIZATION: Clearly label speaker transitions: "SPEAKER: [Name/Label]".
-          5. FOCUS: Accurate English capturing is the top priority.`
+          1. TRANSCRIBE ENGLISH VERBATIM. Capture English speech regardless of accent (Arabic/Hindi/Urdu accents included).
+          2. LIVE TRANSLATION: If speaker uses Arabic, Hindi, or Urdu, immediately provide an English translation.
+          3. FORMAT: Non-English speech transcription must be followed by "[English Translation]: [Translation]".
+          4. SPEAKER LABELING: When a speaker changes, output "SPEAKER: [Label]".
+          5. GOAL: Ensure accurate English capture at all times.`
         }
       });
       sessionPromiseRef.current = sessionPromise;
     } catch (err) {
-      console.error("Hardware pipeline failed:", err);
-      setStatus("HARDWARE_ERROR");
+      console.error("Critical failure during engine start:", err);
+      setStatus("HW_ERROR");
     }
   };
 
@@ -172,7 +171,6 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
     
     setTranscription(prev => {
       const last = prev[prev.length - 1];
-      // Group sentences within a 4s window for cleaner flow
       if (last && last.speakerLabel === currentLabel && (now - lastTranscriptUpdateRef.current < 4000)) {
         const updated = [...prev];
         updated[updated.length - 1].text += (updated[updated.length - 1].text.endsWith(' ') ? '' : ' ') + text;
@@ -217,8 +215,10 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
   };
 
   const stopTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
   };
 
   const stopSession = () => {
@@ -243,96 +243,95 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
 
   if (!sessionInitialized) {
     return (
-      <div className={`flex flex-col h-full items-center justify-center p-16 text-center ${isDarkMode ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
-        <div className="w-32 h-32 border-[16px] border-blue-500/10 border-t-blue-500 rounded-full animate-spin mb-14 shadow-2xl" />
-        <h2 className="text-6xl font-black mb-8 tracking-tighter">Starting AI</h2>
-        <p className="text-slate-500 text-3xl font-bold mb-16 leading-relaxed px-6 italic">Connecting audio pipelines...</p>
-        <button onClick={onCancel} className="w-full h-28 bg-slate-800 rounded-[3.5rem] font-black text-white text-4xl active:bg-slate-700">Abort Session</button>
+      <div className={`flex flex-col h-full items-center justify-center p-12 text-center ${isDarkMode ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
+        <div className="w-20 h-20 border-8 border-blue-500/10 border-t-blue-500 rounded-full animate-spin mb-8" />
+        <h2 className="text-3xl font-black mb-2 tracking-tight">Starting Hardware</h2>
+        <p className="text-slate-500 text-lg mb-12">Connecting to AI pipelines...</p>
+        <button onClick={onCancel} className="w-full h-16 bg-slate-800 rounded-2xl font-bold text-white text-lg active:bg-slate-700">Cancel</button>
       </div>
     );
   }
 
   return (
-    <div className={`flex flex-col h-full transition-colors duration-500 px-8 relative overflow-hidden ${isDarkMode ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
-      <div className="flex justify-between items-center py-16 z-10">
-        <button onClick={onCancel} className="w-28 h-28 flex items-center justify-center bg-white/10 rounded-[3rem] text-white active:bg-white/20">
-          <svg className="w-14 h-14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={5} d="M15 19l-7-7 7-7" /></svg>
+    <div className={`flex flex-col h-full transition-colors duration-500 px-6 relative overflow-hidden ${isDarkMode ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
+      <div className="flex justify-between items-center py-12 z-10">
+        <button onClick={onCancel} className="w-12 h-12 flex items-center justify-center bg-white/10 rounded-2xl text-white active:bg-white/20">
+          <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M15 19l-7-7 7-7" /></svg>
         </button>
         <div className="flex flex-col items-center">
-          <div className="flex items-center gap-4 mb-3">
-            <span className={`w-4 h-4 rounded-full animate-ping ${isPaused ? 'bg-amber-500' : 'bg-emerald-500'}`}></span>
-            <span className={`text-2xl font-black uppercase tracking-[0.6em] ${isPaused ? 'text-amber-500' : 'text-emerald-500'}`}>{status}</span>
+          <div className="flex items-center gap-2 mb-1">
+            <span className={`w-2 h-2 rounded-full animate-pulse ${isPaused ? 'bg-amber-500' : 'bg-emerald-500'}`}></span>
+            <span className={`text-xs font-black uppercase tracking-[0.2em] ${isPaused ? 'text-amber-500' : 'text-emerald-500'}`}>{status}</span>
           </div>
-          <div className="px-10 py-3 bg-blue-600 text-white rounded-full text-base font-black uppercase tracking-widest shadow-2xl shadow-blue-500/40">{currentSpeaker}</div>
+          <div className="px-4 py-1 bg-blue-600 text-white rounded-lg text-[10px] font-black uppercase tracking-widest shadow-lg">{currentSpeaker}</div>
         </div>
-        <button onClick={() => setIsDarkMode(!isDarkMode)} className="w-28 h-28 flex items-center justify-center bg-white/10 rounded-[3rem] text-6xl shadow-xl">{isDarkMode ? '🌙' : '☀️'}</button>
+        <button onClick={() => setIsDarkMode(!isDarkMode)} className="w-12 h-12 flex items-center justify-center bg-white/10 rounded-2xl text-2xl">{isDarkMode ? '🌙' : '☀️'}</button>
       </div>
 
-      <div className="text-center mb-14 z-10">
-        <div className="flex justify-center items-end gap-3 h-24 mb-8">
+      <div className="text-center mb-6 z-10">
+        <div className="flex justify-center items-end gap-1.5 h-10 mb-4">
            {freqData.map((val, i) => (
-             <div key={i} className={`w-4 rounded-full transition-all duration-75 ${isDarkMode ? 'bg-blue-400 shadow-[0_0_20px_rgba(96,165,250,0.6)]' : 'bg-blue-600 shadow-xl'}`} style={{ height: `${Math.max(15, val)}%` }} />
+             <div key={i} className={`w-1.5 rounded-full transition-all duration-75 ${isDarkMode ? 'bg-blue-400' : 'bg-blue-600'}`} style={{ height: `${Math.max(10, val)}%` }} />
            ))}
         </div>
-        <h2 className="text-[12rem] font-black mono-timer tracking-tight tabular-nums leading-none mb-4">{formatTime(timer)}</h2>
+        <h2 className="text-6xl font-black mono-timer tracking-tight tabular-nums leading-none">{formatTime(timer)}</h2>
       </div>
 
-      <div ref={scrollContainerRef} className={`flex-1 overflow-y-auto mb-10 rounded-[5rem] p-12 border-4 transition-colors custom-scrollbar ${isDarkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200 shadow-[0_0_80px_rgba(0,0,0,0.15)]'}`}>
-        <div className="space-y-20 pb-40">
+      <div ref={scrollContainerRef} className={`flex-1 overflow-y-auto mb-6 rounded-[2rem] p-6 border-2 transition-colors custom-scrollbar ${isDarkMode ? 'bg-slate-900/50 border-slate-800' : 'bg-white border-slate-100 shadow-sm'}`}>
+        <div className="space-y-8 pb-32">
           {transcription.map((turn, idx) => (
-            <div key={idx} className="flex flex-col animate-in fade-in slide-in-from-bottom-12 duration-700">
-              <div className="flex items-center gap-5 mb-5 px-4">
-                <span className="text-2xl font-black text-blue-500 uppercase tracking-[0.3em]">{turn.speakerLabel}</span>
-                <span className="text-base font-black text-slate-500 bg-slate-800/60 px-5 py-2 rounded-2xl">[{turn.timeLabel}]</span>
+            <div key={idx} className="flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-500">
+              <div className="flex items-center gap-3 mb-2 px-1">
+                <span className="text-xs font-black text-blue-500 uppercase tracking-widest">{turn.speakerLabel}</span>
+                <span className="text-[10px] font-bold text-slate-500 bg-slate-800/40 px-2 py-0.5 rounded-md">[{turn.timeLabel}]</span>
               </div>
-              <div className={`p-12 rounded-[4rem] border-4 text-4xl leading-relaxed font-bold ${isDarkMode ? 'bg-slate-800 border-slate-700/60 text-slate-100 shadow-inner' : 'bg-slate-50 border-slate-200 text-slate-900 shadow-md'}`}>
+              <div className={`p-5 rounded-2xl border-2 text-lg leading-relaxed font-bold ${isDarkMode ? 'bg-slate-800 border-slate-700/50 text-slate-100' : 'bg-slate-50 border-slate-100 text-slate-900 shadow-sm'}`}>
                 {turn.text}
                 {turn.translation && (
-                  <div className="mt-10 p-10 rounded-[3.5rem] bg-emerald-500/10 border-[6px] border-emerald-500/25 shadow-2xl">
-                    <p className="text-emerald-400 font-black italic text-3xl leading-relaxed uppercase text-xs tracking-[0.5em] mb-4 opacity-50">Translation to English</p>
-                    <p className="text-emerald-400 font-black italic text-4xl leading-tight">"{turn.translation}"</p>
+                  <div className="mt-4 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
+                    <p className="text-emerald-400 font-bold italic text-base leading-snug">"{turn.translation}"</p>
                   </div>
                 )}
               </div>
             </div>
           ))}
           {transcription.length === 0 && (
-            <div className="flex flex-col items-center justify-center py-64 opacity-40">
-              <div className="w-6 h-6 bg-blue-500 rounded-full animate-bounce mb-10 shadow-[0_0_40px_blue]"></div>
-              <p className="font-black uppercase text-3xl tracking-[1em]">Listening...</p>
+            <div className="flex flex-col items-center justify-center py-40 opacity-30">
+              <div className="w-2 h-2 bg-blue-500 rounded-full animate-bounce mb-6"></div>
+              <p className="font-black uppercase text-[10px] tracking-[0.5em]">Listening...</p>
             </div>
           )}
         </div>
       </div>
 
-      <div className="space-y-10 z-10 flex-shrink-0 safe-pb">
-        <div className="flex gap-10">
-          <button onClick={() => setIsPaused(!isPaused)} className={`flex-1 h-32 rounded-[3.5rem] font-black text-4xl border-[6px] transition-all ${isPaused ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-800 text-white border-slate-700 active:bg-slate-700'}`}>
+      <div className="space-y-4 z-10 flex-shrink-0 safe-pb">
+        <div className="flex gap-4">
+          <button onClick={() => setIsPaused(!isPaused)} className={`flex-1 h-16 rounded-2xl font-bold text-lg border-2 transition-all ${isPaused ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-800 text-white border-slate-700 active:bg-slate-700'}`}>
             {isPaused ? 'RESUME' : 'PAUSE'}
           </button>
-          <button onClick={() => setShowTranslationPanel(!showTranslationPanel)} className="w-32 h-32 rounded-[3.5rem] border-[6px] bg-slate-800 text-white border-slate-700 flex items-center justify-center text-7xl active:bg-slate-700 transition-all">
+          <button onClick={() => setShowTranslationPanel(!showTranslationPanel)} className="w-16 h-16 rounded-2xl border-2 bg-slate-800 text-white border-slate-700 flex items-center justify-center text-3xl active:bg-slate-700">
             🌍
           </button>
         </div>
-        <button onClick={handleFinish} className="w-full h-36 rounded-[4rem] font-black text-5xl bg-blue-600 text-white shadow-[0_30px_70px_rgba(37,99,235,0.5)] active:scale-[0.98] active:bg-blue-700 transition-all">FINISH RECORDING</button>
+        <button onClick={handleFinish} className="w-full h-20 rounded-2xl font-black text-xl bg-blue-600 text-white shadow-lg shadow-blue-500/20 active:bg-blue-700 active:scale-[0.98] transition-all">FINISH SESSION</button>
       </div>
 
       {showTranslationPanel && (
-        <div className="absolute inset-x-0 bottom-0 h-[88%] bg-slate-950 border-t-[24px] border-slate-800 rounded-t-[6rem] z-50 p-14 flex flex-col animate-in slide-in-from-bottom-full duration-600 shadow-[0_-30px_150px_rgba(0,0,0,1)]">
-           <div className="w-40 h-5 bg-slate-800 rounded-full mx-auto mb-14 shadow-inner" onClick={() => setShowTranslationPanel(false)} />
-           <h3 className="text-blue-500 font-black tracking-tighter mb-12 uppercase text-2xl tracking-[0.5em] text-center">Translation History</h3>
-           <div className="flex-1 overflow-y-auto space-y-14 custom-scrollbar pb-40">
+        <div className="absolute inset-x-0 bottom-0 h-[80%] bg-slate-950 border-t-8 border-slate-800 rounded-t-[3rem] z-50 p-6 flex flex-col animate-in slide-in-from-bottom-full duration-500 shadow-2xl">
+           <div className="w-16 h-2 bg-slate-800 rounded-full mx-auto mb-8" onClick={() => setShowTranslationPanel(false)} />
+           <h3 className="text-blue-500 font-black tracking-tighter mb-6 uppercase text-xs tracking-widest text-center">Translation Stream</h3>
+           <div className="flex-1 overflow-y-auto space-y-6 custom-scrollbar pb-24">
               {translationsOnly.length === 0 ? (
-                <div className="text-center py-72 opacity-20">
-                  <p className="text-slate-400 text-5xl font-black italic leading-tight">No live translations captured yet.</p>
+                <div className="text-center py-40 opacity-20">
+                  <p className="text-slate-400 text-xl font-bold italic">No translations yet.</p>
                 </div>
               ) : translationsOnly.map((t, i) => (
-                <div key={i} className="p-12 bg-slate-900 border-[6px] border-slate-800 rounded-[4.5rem] shadow-2xl">
-                  <div className="flex justify-between items-center mb-6">
-                    <p className="text-base text-slate-500 font-black uppercase tracking-widest">{t.speakerLabel}</p>
-                    <p className="text-base text-slate-700 font-black px-5 py-2 bg-black rounded-2xl">[{t.timeLabel}]</p>
+                <div key={i} className="p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-lg">
+                  <div className="flex justify-between items-center mb-2">
+                    <p className="text-[10px] text-slate-500 font-black uppercase">{t.speakerLabel}</p>
+                    <p className="text-[10px] text-slate-700 font-bold px-2 py-0.5 bg-black rounded">[{t.timeLabel}]</p>
                   </div>
-                  <p className="text-emerald-400 font-black text-4xl leading-tight">"{t.translation}"</p>
+                  <p className="text-emerald-400 font-bold text-lg leading-snug">{t.translation}</p>
                 </div>
               ))}
            </div>
