@@ -13,6 +13,8 @@ const App: React.FC = () => {
   const [currentMeeting, setCurrentMeeting] = useState<Meeting | null>(null);
   const [masterKey, setMasterKey] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
   
   // Mobile Audio Compatibility State
   const [activeStream, setActiveStream] = useState<MediaStream | null>(null);
@@ -28,6 +30,7 @@ const App: React.FC = () => {
 
   useEffect(() => {
     if (!masterKey) return;
+    
     const loadData = async () => {
       const encrypted = localStorage.getItem('majlis_vault_v2');
       if (encrypted) {
@@ -36,15 +39,22 @@ const App: React.FC = () => {
           const parsed = JSON.parse(decrypted);
           setMeetings(Array.isArray(parsed) ? parsed : []);
           setIsLoaded(true);
+          setAuthError(null);
+          setView(AppView.DASHBOARD);
         } catch (e) {
+          console.error("Auth failed:", e);
           setMasterKey(null);
+          setAuthError("Incorrect key. Access denied.");
           setView(AppView.AUTH);
         }
       } else {
         setMeetings([]);
         setIsLoaded(true);
+        setView(AppView.DASHBOARD);
       }
+      setIsAuthenticating(false);
     };
+    
     loadData();
   }, [masterKey]);
 
@@ -54,14 +64,18 @@ const App: React.FC = () => {
       try {
         const encrypted = await encryptData(JSON.stringify(meetings), masterKey);
         localStorage.setItem('majlis_vault_v2', encrypted);
-      } catch (e) {}
+      } catch (e) {
+        console.error("Failed to save vault:", e);
+      }
     };
     saveData();
   }, [meetings, masterKey, isLoaded]);
 
   const handleUnlock = (key: string) => {
+    setAuthError(null);
+    setIsAuthenticating(true);
+    // Setting masterKey triggers the loadData effect
     setMasterKey(key);
-    setView(AppView.DASHBOARD);
   };
 
   const startNewMeeting = (title: string, stream: MediaStream, audioCtx: AudioContext) => {
@@ -115,16 +129,28 @@ const App: React.FC = () => {
     setView(AppView.SUMMARY);
   };
 
+  const handleLogout = () => {
+    setMasterKey(null);
+    setIsLoaded(false);
+    setView(AppView.AUTH);
+  };
+
   return (
     <div className="h-[100dvh] w-full bg-slate-50 flex flex-col relative safe-pt safe-pb overflow-hidden">
-      {view === AppView.AUTH && <AuthGate onUnlock={handleUnlock} />}
+      {view === AppView.AUTH && (
+        <AuthGate 
+          onUnlock={handleUnlock} 
+          error={authError} 
+          isLoading={isAuthenticating} 
+        />
+      )}
       {view === AppView.DASHBOARD && (
         <Dashboard 
           meetings={meetings} 
           onStart={startNewMeeting} 
           onOpenMeeting={openMeeting}
           onDeleteMeeting={handleDeleteMeeting}
-          onLogout={() => { setMasterKey(null); setView(AppView.AUTH); }}
+          onLogout={handleLogout}
           targetLanguage={targetLanguage}
           setTargetLanguage={setTargetLanguage}
         />
@@ -136,14 +162,14 @@ const App: React.FC = () => {
           preppedAudioContext={activeAudioContext!}
           onFinish={handleFinishMeeting} 
           onCancel={handleCancelMeeting}
-          onLogout={() => { setMasterKey(null); setView(AppView.AUTH); }}
+          onLogout={handleLogout}
         />
       )}
       {view === AppView.SUMMARY && currentMeeting && (
         <MeetingSummaryView 
           meeting={currentMeeting} 
           onBack={() => setView(AppView.DASHBOARD)}
-          onLogout={() => { setMasterKey(null); setView(AppView.AUTH); }}
+          onLogout={handleLogout}
           onDelete={() => handleDeleteMeeting(currentMeeting.id)}
         />
       )}
