@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect } from 'react';
 import { Meeting, DiarizedTurn } from '../types';
 import { generateMeetingMinutes } from '../services/geminiService';
@@ -138,10 +137,23 @@ const MeetingSummaryView: React.FC<MeetingSummaryViewProps> = ({ meeting, onBack
           <div className="space-y-4">
             {data?.diarizedTranscript.map((turn, idx) => (
               <div key={idx} className="flex flex-col gap-1">
-                <div className="flex items-center gap-2 px-1">
-                  <span className="text-[9px] font-black text-slate-400 uppercase tracking-tighter">{turn.speaker}</span>
-                  <span className="text-[9px] font-bold text-blue-500 font-mono px-2 py-0.5 bg-blue-50 rounded">[{turn.timeOffset}]</span>
+                <div className="flex items-center justify-between px-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-tighter">{turn.speaker}</span>
+                    <span className="text-[9px] font-bold text-blue-500 font-mono px-2 py-0.5 bg-blue-50 rounded">[{turn.timeOffset}]</span>
+                  </div>
+                  {turn.confidence !== undefined && (
+                    <div className="flex items-center gap-1 opacity-60">
+                      <div className="w-8 h-1 bg-slate-200 rounded-full overflow-hidden">
+                        <div className={`h-full ${turn.confidence > 0.8 ? 'bg-emerald-500' : 'bg-amber-500'}`} style={{ width: `${turn.confidence * 100}%` }} />
+                      </div>
+                      <span className="text-[8px] font-bold text-slate-400">{(turn.confidence * 100).toFixed(0)}%</span>
+                    </div>
+                  )}
                 </div>
+                {turn.voiceProfile && (
+                  <p className="text-[8px] italic text-slate-400 px-1 mb-1">{turn.voiceProfile}</p>
+                )}
                 <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm text-sm text-slate-600">
                   {turn.text}
                 </div>

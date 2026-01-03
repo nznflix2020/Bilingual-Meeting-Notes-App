@@ -66,11 +66,9 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
     try {
       setStatus("Syncing...");
       
-      // Use pre-authorized context and stream
       const audioCtx = preppedAudioContext;
       const stream = preppedStream;
 
-      // Ensure context is running (required for mobile)
       if (audioCtx.state === 'suspended') {
         await audioCtx.resume();
       }
@@ -144,10 +142,19 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
           responseModalities: [Modality.AUDIO],
           inputAudioTranscription: { }, 
           outputAudioTranscription: { },
-          systemInstruction: `VERBATIM DIARIZED TRANSCRIBER. 
-          The target language for translations is ${meeting.targetLanguage}.
-          Identify speakers by voice characteristics and label them (e.g., Speaker 1, Speaker 2).
-          Format turn changes with "SPEAKER: [Label]".`
+          systemInstruction: `YOU ARE A HIGH-PRECISION DIARIZED TRANSCRIBER.
+          
+          CORE RESPONSIBILITIES:
+          1. TRANSCRIBE everything verbatim in the source language.
+          2. DIARIZE speakers meticulously. Pay attention to pitch, timbre, and conversational flow to distinguish different voices.
+          3. LABEL speakers clearly (e.g., Speaker 1, Speaker 2, Speaker 3). 
+          4. TRANSLATE content to ${meeting.targetLanguage} when the source is different (especially Arabic dialects).
+          
+          SPEAKER IDENTIFICATION RULES:
+          - If a new voice starts speaking, output: "SPEAKER: [Label]" immediately.
+          - If the speaker is uncertain, use your best estimate based on previous turns.
+          - If speakers overlap, try to separate their turns.
+          - Provide translation segments formatted as: "[Translation | ${meeting.targetLanguage}]: [Translated Text]".`
         }
       });
       sessionPromiseRef.current = sessionPromise;
@@ -201,7 +208,6 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
       if (prev.length === 0) return prev;
       const next = [...prev];
       const lastTurn = next[next.length - 1];
-      // Basic heuristic for translation parsing if Gemini sends raw [Translation | ...] text
       const translationMatch = enrichmentText.match(/\[Translation\s*\|\s*([^\]]+)\]:\s*(.*)/i);
       if (translationMatch) {
         lastTurn.translation = (lastTurn.translation || "") + " " + translationMatch[2].trim();

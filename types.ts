@@ -1,9 +1,10 @@
-
 export interface DiarizedTurn {
   speaker: string;
   role: string;
   text: string;
   timeOffset?: string; // Format: "MM:SS"
+  confidence?: number; // 0 to 1
+  voiceProfile?: string; // Brief description of voice characteristics
 }
 
 export interface Meeting {
