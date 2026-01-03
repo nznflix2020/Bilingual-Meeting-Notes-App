@@ -3,30 +3,30 @@ import { GoogleGenAI, Type } from "@google/genai";
 
 export const generateMeetingMinutes = async (transcription: string) => {
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+  const targetLang = localStorage.getItem('majlis_target_lang') || 'English';
   
   const response = await ai.models.generateContent({
     model: "gemini-3-flash-preview",
     contents: `
-      Analyze the following bilingual meeting transcription. 
-      The speakers are using English (various dialects) and Saudi Arabic (Najdi/Hijazi).
+      Analyze this meeting transcription. 
+      The speakers are using English and Saudi Arabic dialects.
+      TARGET LANGUAGE FOR OUTPUT: ${targetLang}.
 
-      RAW TRANSCRIPTION DATA:
+      TRANSCRIPTION:
       ${transcription}
 
-      YOUR REQUIRED STEPS:
-      1. PHONETIC REPAIR: Review the raw text for half-spoken or truncated words. Use context to complete meaningful words.
-      2. SPEAKER DIARIZATION: Identify the various voices in the conversation. Label them consistently as "Speaker 1", "Speaker 2", "Speaker 3", etc.
-      3. TIMESTAMPS: For each speaker turn, estimate the relative time offset from the start of the meeting in MM:SS format based on the flow of conversation.
-      4. SPEAKER RECONSTRUCTION: Group consecutive speech segments from the same person into long, coherent paragraphs. Eliminate fragmented one-word lines.
-      5. TRANSLATION: Ensure every Arabic portion is translated into professional English in the transcript.
-      6. GENERATION: Produce a JSON object:
-         - "summary": Executive summary in English.
-         - "minutes": Chronological key points in English.
-         - "actionItems": Tasks and owners in English.
-         - "diarizedTranscript": Array of { "speaker": string, "role": string, "text": string, "timeOffset": string } where speaker is "Speaker 1", "Speaker 2", etc.
-      
-      OUTPUT FORMAT:
-      Return valid JSON only.
+      TASKS:
+      1. Correct speech-to-text artifacts.
+      2. Ensure diarization is consistent (Speaker 1, 2, 3...).
+      3. Use provided timestamps from raw text to populate "timeOffset" in MM:SS.
+      4. Translate all Arabic segments into professional ${targetLang}.
+      5. Summarize the meeting accurately.
+
+      OUTPUT AS JSON:
+      - "summary": A concise overview in ${targetLang}.
+      - "minutes": Bulleted list of highlights in ${targetLang}.
+      - "actionItems": Tasks with owners in ${targetLang}.
+      - "diarizedTranscript": Array of { "speaker": string, "role": string, "text": string, "timeOffset": string }.
     `,
     config: {
       responseMimeType: "application/json",

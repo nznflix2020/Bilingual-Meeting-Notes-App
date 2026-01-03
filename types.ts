@@ -16,7 +16,7 @@ export interface Meeting {
   actionItems?: string[];
   diarizedTranscript?: DiarizedTurn[];
   duration: number; // in seconds
-  audioStorageKey?: string; // Key for IndexedDB
+  targetLanguage?: string;
 }
 
 export enum AppView {
@@ -33,4 +33,5 @@ export interface TranscriptionTurn {
   text: string;
   translation?: string;
   timestamp: number;
+  timeLabel?: string; // Human readable timestamp
 }

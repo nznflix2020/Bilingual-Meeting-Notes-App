@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { AppView, Meeting } from './types';
 import Dashboard from './components/Dashboard';
 import RecordingRoom from './components/RecordingRoom';
 import MeetingSummaryView from './components/MeetingSummaryView';
 import AuthGate from './components/AuthGate';
 import { encryptData, decryptData } from './utils/crypto';
+import { deleteAudioBlob } from './services/storageService';
 
 const App: React.FC = () => {
   const [view, setView] = useState<AppView>(AppView.AUTH);
@@ -36,7 +37,7 @@ const App: React.FC = () => {
           console.error("Decryption failed", e);
           setMasterKey(null);
           setView(AppView.AUTH);
-          alert("Access Denied: The key provided does not match the encrypted vault.");
+          alert("Decryption failed. Please ensure your access key is correct.");
         }
       } else {
         setMeetings([]);
@@ -47,7 +48,7 @@ const App: React.FC = () => {
     loadData();
   }, [masterKey]);
 
-  // Encrypt and save meetings whenever they change, but ONLY after initial load
+  // Sync state to LocalStorage (Encrypted)
   useEffect(() => {
     if (!masterKey || !isLoaded) return;
 
@@ -56,7 +57,7 @@ const App: React.FC = () => {
         const encrypted = await encryptData(JSON.stringify(meetings), masterKey);
         localStorage.setItem('majlis_vault_v2', encrypted);
       } catch (e) {
-        console.error("Encryption failed during save", e);
+        console.error("Failed to persist vault:", e);
       }
     };
 
@@ -91,9 +92,19 @@ const App: React.FC = () => {
     setView(AppView.SUMMARY);
   };
 
-  const handleDeleteMeeting = (id: string) => {
-    if (window.confirm("Delete this meeting permanently?")) {
+  const handleDeleteMeeting = async (id: string) => {
+    if (window.confirm("Delete this meeting permanently? This action cannot be undone.")) {
+      // 1. Remove from state (which triggers storage save via useEffect)
       setMeetings(prev => prev.filter(m => m.id !== id));
+      
+      // 2. Clean up IndexedDB
+      try {
+        await deleteAudioBlob(id);
+      } catch (e) {
+        console.error("Audio cleanup failed:", e);
+      }
+
+      // 3. Navigate back if we were viewing it
       if (currentMeeting?.id === id) {
         setCurrentMeeting(null);
         setView(AppView.DASHBOARD);
