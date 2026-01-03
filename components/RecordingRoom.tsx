@@ -9,10 +9,9 @@ interface RecordingRoomProps {
   preppedAudioContext: AudioContext;
   onFinish: (m: Meeting) => void;
   onCancel: () => void;
-  onLogout: () => void;
 }
 
-const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, preppedAudioContext, onFinish, onCancel, onLogout }) => {
+const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, preppedAudioContext, onFinish, onCancel }) => {
   const [sessionInitialized, setSessionInitialized] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -244,8 +243,8 @@ const RecordingRoom: React.FC<RecordingRoomProps> = ({ meeting, preppedStream, p
     return (
       <div className={`flex flex-col h-full items-center justify-center p-8 text-center ${isDarkMode ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-900'}`}>
         <div className="w-16 h-16 border-4 border-blue-500/20 border-t-blue-500 rounded-full animate-spin mb-6" />
-        <h2 className="text-2xl font-black mb-2 tracking-tight">Syncing Hub</h2>
-        <p className="text-slate-500 text-sm mb-8">Authorizing secure audio stream...</p>
+        <h2 className="text-2xl font-black mb-2 tracking-tight">Initializing Session</h2>
+        <p className="text-slate-500 text-sm mb-8">Securing audio stream...</p>
         <button onClick={onCancel} className="px-8 py-4 bg-slate-800 rounded-2xl font-bold">Cancel</button>
       </div>
     );

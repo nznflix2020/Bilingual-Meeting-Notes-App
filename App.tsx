@@ -3,18 +3,13 @@ import { AppView, Meeting } from './types';
 import Dashboard from './components/Dashboard';
 import RecordingRoom from './components/RecordingRoom';
 import MeetingSummaryView from './components/MeetingSummaryView';
-import AuthGate from './components/AuthGate';
-import { encryptData, decryptData } from './utils/crypto';
 import { deleteAudioBlob } from './services/storageService';
 
 const App: React.FC = () => {
-  const [view, setView] = useState<AppView>(AppView.AUTH);
+  const [view, setView] = useState<AppView>(AppView.DASHBOARD);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [currentMeeting, setCurrentMeeting] = useState<Meeting | null>(null);
-  const [masterKey, setMasterKey] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [isAuthenticating, setIsAuthenticating] = useState(false);
   
   // Mobile Audio Compatibility State
   const [activeStream, setActiveStream] = useState<MediaStream | null>(null);
@@ -28,55 +23,26 @@ const App: React.FC = () => {
     localStorage.setItem('majlis_target_lang', targetLanguage);
   }, [targetLanguage]);
 
+  // Load plain data on mount
   useEffect(() => {
-    if (!masterKey) return;
-    
-    const loadData = async () => {
-      const encrypted = localStorage.getItem('majlis_vault_v2');
-      if (encrypted) {
-        try {
-          const decrypted = await decryptData(encrypted, masterKey);
-          const parsed = JSON.parse(decrypted);
-          setMeetings(Array.isArray(parsed) ? parsed : []);
-          setIsLoaded(true);
-          setAuthError(null);
-          setView(AppView.DASHBOARD);
-        } catch (e) {
-          console.error("Auth failed:", e);
-          setMasterKey(null);
-          setAuthError("Incorrect key. Access denied.");
-          setView(AppView.AUTH);
-        }
-      } else {
-        setMeetings([]);
-        setIsLoaded(true);
-        setView(AppView.DASHBOARD);
-      }
-      setIsAuthenticating(false);
-    };
-    
-    loadData();
-  }, [masterKey]);
-
-  useEffect(() => {
-    if (!masterKey || !isLoaded) return;
-    const saveData = async () => {
+    const rawData = localStorage.getItem('majlis_vault_v2');
+    if (rawData) {
       try {
-        const encrypted = await encryptData(JSON.stringify(meetings), masterKey);
-        localStorage.setItem('majlis_vault_v2', encrypted);
+        const parsed = JSON.parse(rawData);
+        setMeetings(Array.isArray(parsed) ? parsed : []);
       } catch (e) {
-        console.error("Failed to save vault:", e);
+        console.error("Failed to parse local storage data:", e);
+        setMeetings([]);
       }
-    };
-    saveData();
-  }, [meetings, masterKey, isLoaded]);
+    }
+    setIsLoaded(true);
+  }, []);
 
-  const handleUnlock = (key: string) => {
-    setAuthError(null);
-    setIsAuthenticating(true);
-    // Setting masterKey triggers the loadData effect
-    setMasterKey(key);
-  };
+  // Save plain data when meetings change
+  useEffect(() => {
+    if (!isLoaded) return;
+    localStorage.setItem('majlis_vault_v2', JSON.stringify(meetings));
+  }, [meetings, isLoaded]);
 
   const startNewMeeting = (title: string, stream: MediaStream, audioCtx: AudioContext) => {
     const newId = Date.now().toString();
@@ -129,28 +95,14 @@ const App: React.FC = () => {
     setView(AppView.SUMMARY);
   };
 
-  const handleLogout = () => {
-    setMasterKey(null);
-    setIsLoaded(false);
-    setView(AppView.AUTH);
-  };
-
   return (
     <div className="h-[100dvh] w-full bg-slate-50 flex flex-col relative safe-pt safe-pb overflow-hidden">
-      {view === AppView.AUTH && (
-        <AuthGate 
-          onUnlock={handleUnlock} 
-          error={authError} 
-          isLoading={isAuthenticating} 
-        />
-      )}
       {view === AppView.DASHBOARD && (
         <Dashboard 
           meetings={meetings} 
           onStart={startNewMeeting} 
           onOpenMeeting={openMeeting}
           onDeleteMeeting={handleDeleteMeeting}
-          onLogout={handleLogout}
           targetLanguage={targetLanguage}
           setTargetLanguage={setTargetLanguage}
         />
@@ -162,14 +114,12 @@ const App: React.FC = () => {
           preppedAudioContext={activeAudioContext!}
           onFinish={handleFinishMeeting} 
           onCancel={handleCancelMeeting}
-          onLogout={handleLogout}
         />
       )}
       {view === AppView.SUMMARY && currentMeeting && (
         <MeetingSummaryView 
           meeting={currentMeeting} 
           onBack={() => setView(AppView.DASHBOARD)}
-          onLogout={handleLogout}
           onDelete={() => handleDeleteMeeting(currentMeeting.id)}
         />
       )}
